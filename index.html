@@ -1,77 +1,78 @@
 <!doctype html>
-<html lang="ru">
+<html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="referrer" content="strict-origin-when-cross-origin">
-  <title>RUDDOLF START — YouTube Embed Test</title>
-  <style>
-    :root{color-scheme:dark;font-family:Inter,system-ui,Segoe UI,sans-serif;background:#090710;color:#f5f2ff}
-    *{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:radial-gradient(ellipse at 50% 0%,#38205f 0,transparent 55%),#090710}
-    main{width:min(760px,100%);padding:24px;border:1px solid #ffffff20;border-radius:22px;background:#171222e8;box-shadow:0 24px 80px #0009}
-    h1{font-size:20px;margin:0 0 8px}p{color:#bdb4ce;line-height:1.5;margin:8px 0 18px}.tag{color:#c4a8ff;font-size:12px;letter-spacing:.12em;text-transform:uppercase}
-    form{display:flex;gap:8px;margin:16px 0}input{min-width:0;flex:1;background:#0e0a17;border:1px solid #ffffff25;border-radius:10px;padding:12px;color:white;font:inherit}button{border:1px solid #a78bfa55;background:#6d42b5;color:white;border-radius:10px;padding:11px 16px;font:inherit;cursor:pointer}button:hover{background:#8054cc}
-    #player{width:100%;aspect-ratio:16/9;min-height:200px;background:#050408;border-radius:14px;overflow:hidden}#player iframe{width:100%;height:100%;border:0}
-    #status{margin-top:14px;padding:12px 14px;background:#0e0a17;border:1px solid #ffffff15;border-radius:10px;color:#d9c9ff;min-height:44px;overflow-wrap:anywhere}.small{font-size:12px;color:#948aa5;margin-top:12px}
-    @media(max-width:520px){main{padding:16px}form{flex-direction:column}button{width:100%}}
-  </style>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>RUDDOLF START YouTube Bridge</title>
+<style>
+html,body,#player{width:100%;height:100%;min-width:200px;min-height:200px;margin:0;background:#050408;overflow:hidden}
+#player iframe{width:100%;height:100%;border:0;display:block}
+#status{position:fixed;left:8px;bottom:8px;padding:5px 8px;border-radius:6px;background:#171222dd;color:#d9c9ff;font:11px system-ui;pointer-events:none;opacity:.85}
+</style>
 </head>
 <body>
-<main>
-  <div class="tag">RUDDOLF START · диагностический прототип</div>
-  <h1>Проверка YouTube IFrame Player API через HTTPS</h1>
-  <p>Эта страница нужна только для проверки: может ли YouTube воспроизводить видео, когда embed-плеер загружается с обычного HTTPS-сайта, а не напрямую из chrome-extension://.</p>
-  <form id="loadForm">
-    <input id="videoId" autocomplete="off" spellcheck="false" value="M7lc1UVf-VE" aria-label="YouTube URL или ID" placeholder="Вставь ссылку YouTube или ID видео">
-    <button type="submit">Загрузить видео</button>
-  </form>
-  <div id="player"></div>
-  <div id="status">Загрузка YouTube IFrame API…</div>
-  <div class="small">Плеер намеренно видимый и не скрывается. Для проверки нажми Play непосредственно в самом видео.</div>
-</main>
+<div id="player"></div><div id="status">Initializing YouTube…</div>
 <script>
 (() => {
+  'use strict';
   const status = document.getElementById('status');
-  const input = document.getElementById('videoId');
-  let player = null;
-  function idFrom(value) {
-    const s = value.trim();
-    if (/^[\w-]{11}$/.test(s)) return s;
+  let player = null, apiReady = false, playerReady = false, parentOrigin = null, queued = null, poll = 0, currentId = '';
+  const say = (type, extra = {}) => parent.postMessage({ src: 'ruddolf-yt-bridge', type, ...extra }, '*');
+  const setStatus = s => { status.textContent = s; };
+  function validParent(origin) { return origin.startsWith('chrome-extension://') || origin === location.origin; }
+  function execute(msg) {
+    if (!playerReady || !player || !msg) { queued = msg; return; }
     try {
-      const u = new URL(s);
-      if (u.hostname === 'youtu.be') return u.pathname.slice(1, 12);
-      if (u.hostname.endsWith('youtube.com')) {
-        if (u.pathname === '/watch') return u.searchParams.get('v') || '';
-        const m = u.pathname.match(/^\/(?:embed|shorts)\/([\w-]{11})/);
-        if (m) return m[1];
-      }
-    } catch {}
-    return '';
+      if (msg.cmd === 'load') {
+        currentId = msg.id;
+        player.loadVideoById({ videoId: msg.id, startSeconds: Math.max(0, Number(msg.start) || 0) });
+        if (!msg.autoplay) player.pauseVideo();
+      } else if (msg.cmd === 'play') player.playVideo();
+      else if (msg.cmd === 'pause') player.pauseVideo();
+      else if (msg.cmd === 'seek') player.seekTo(Math.max(0, Number(msg.time) || 0), true);
+      else if (msg.cmd === 'volume') player.setVolume(Math.max(0, Math.min(100, Number(msg.volume) || 0)));
+      else if (msg.cmd === 'mute') player.mute();
+      else if (msg.cmd === 'unmute') player.unMute();
+    } catch (e) { say('failed', { reason: 'command-error', detail: String(e) }); }
   }
-  function show(s) { status.textContent = s; }
+  addEventListener('message', e => {
+    if (e.source !== parent || !validParent(e.origin)) return;
+    const m = e.data;
+    if (!m || m.src !== 'ruddolf-parent') return;
+    parentOrigin = e.origin;
+    execute(m);
+  });
+  function snapshot() {
+    if (!playerReady || !player) return;
+    try {
+      const vd = player.getVideoData() || {};
+      say('info', { info: {
+        playerState: player.getPlayerState(), currentTime: player.getCurrentTime(), duration: player.getDuration(),
+        volume: player.getVolume(), muted: player.isMuted(),
+        videoData: { videoId: vd.video_id || currentId, title: vd.title || '', author: vd.author || '' }
+      }});
+    } catch {}
+  }
   window.onYouTubeIframeAPIReady = () => {
-    show('IFrame API загружен. Загружаю тестовое видео…');
+    apiReady = true;
     player = new YT.Player('player', {
-      width: '100%', height: '100%', videoId: idFrom(input.value) || 'M7lc1UVf-VE',
-      playerVars: { playsinline: 1, origin: location.origin, enablejsapi: 1, rel: 0 },
+      width: '100%', height: '100%', videoId: '',
+      playerVars: { playsinline: 1, origin: location.origin, enablejsapi: 1, rel: 0, fs: 1 },
       events: {
-        onReady: () => show('Плеер готов. Нажми Play внутри видео. Если появится ошибка 153 — HTTPS-посредник не решил проблему.'),
-        onStateChange: e => {
-          const labels = { '-1':'Видео загружено, воспроизведение не начато', 0:'Воспроизведение завершено', 1:'Воспроизводится', 2:'Пауза', 3:'Буферизация', 5:'Видео выбрано' };
-          show(labels[e.data] || `Состояние плеера: ${e.data}`);
+        onReady: () => {
+          playerReady = true; status.hidden = true; say('ready');
+          if (queued) { const q = queued; queued = null; execute(q); }
+          clearInterval(poll); poll = setInterval(snapshot, 500); snapshot();
         },
-        onError: e => show(`Ошибка YouTube IFrame Player API: ${e.data}. Код 153 означает отсутствие HTTP Referer или эквивалентной идентификации.`)
+        onStateChange: e => { say('state', { state: e.data }); snapshot(); },
+        onError: e => { say('error', { code: e.data }); setStatus('YouTube error ' + e.data); },
+        onAutoplayBlocked: () => say('failed', { reason: 'autoplay-blocked' })
       }
     });
   };
-  document.getElementById('loadForm').addEventListener('submit', e => {
-    e.preventDefault(); const id = idFrom(input.value);
-    if (!id) { show('Не удалось распознать ссылку или ID YouTube.'); return; }
-    if (player && player.loadVideoById) { player.loadVideoById(id); show('Загружаю видео…'); }
-    else show('YouTube API ещё загружается.');
-  });
-  const s = document.createElement('script'); s.src = 'https://www.youtube.com/iframe_api'; s.onerror = () => show('Не удалось загрузить YouTube IFrame API.'); document.head.append(s);
+  const s = document.createElement('script'); s.src = 'https://www.youtube.com/iframe_api'; s.onerror = () => say('failed', { reason: 'api-load-failed' }); document.head.append(s);
+  setTimeout(() => { if (!apiReady) say('failed', { reason: 'api-timeout' }); }, 20000);
 })();
 </script>
-</body>
-</html>
+</body></html>
+
